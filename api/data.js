@@ -1,10 +1,10 @@
 // GET: everyone + recent history. POST: one action on a person (button taps go here).
-import { sql, isAuthed, unauthorized, readBody, today, RULES } from "./_lib.js";
+import { sql, isAuthed, unauthorized, readBody, today, RULES, KINDS } from "./_lib.js";
 import { applyAny } from "./_actions.js";
 
 export async function loadState() {
   const [people, log] = await Promise.all([
-    sql`SELECT id, name, company, role, context, email, linkedin, phone, ask, notes, priority, status, followups_sent, stage, hold_reason,
+    sql`SELECT id, name, company, role, context, email, linkedin, phone, ask, notes, priority, next_step, kind, summary, links, status, followups_sent, stage, hold_reason,
           last_outreach::text AS last_outreach, last_met::text AS last_met, meeting_on::text AS meeting_on, next_due::text AS next_due
         FROM nudge.people WHERE status <> 'archived' ORDER BY name`,
     sql`SELECT person_id, at, kind, text FROM nudge.log ORDER BY at DESC LIMIT 500`,
@@ -18,7 +18,7 @@ export async function loadState() {
     sql`SELECT id, project_id, title, done, due_date::text AS due_date, done_at::text AS done_at FROM career.tasks
         WHERE done = false OR done_at >= (now() - interval '14 days')::date ORDER BY due_date NULLS LAST, id`,
   ]);
-  return { people, log, jobs, projects, tasks, ideas, today: today(), rules: RULES };
+  return { people, log, jobs, projects, tasks, ideas, today: today(), rules: RULES, kinds: KINDS };
 }
 
 export async function GET(req) {

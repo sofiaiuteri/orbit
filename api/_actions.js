@@ -1,7 +1,7 @@
 // Every change to a person goes through applyAction, whether it comes from a button or a typed command.
-import { sql, today, addDays, RULES, logEvent } from "./_lib.js";
+import { sql, today, addDays, RULES, KINDS, cadence, logEvent } from "./_lib.js";
 
-export const FIELDS = ["name", "company", "role", "context", "email", "linkedin", "phone", "ask", "notes", "priority"];
+export const FIELDS = ["name", "company", "role", "context", "email", "linkedin", "phone", "ask", "notes", "priority", "next_step", "kind", "summary"];
 const clean = (v) => (v ?? "").toString().trim() || null;
 const isDate = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
 
@@ -18,16 +18,18 @@ export async function applyAction(b) {
       const f = Object.fromEntries(FIELDS.map((k) => [k, clean(b[k])]));
       if (!f.name) throw new Error("Name is required.");
       const out = b.reachedOut ? d : null;
-      const [p] = await sql`INSERT INTO nudge.people (name, company, role, context, email, linkedin, phone, ask, notes, priority, status, last_outreach, followups_sent, next_due, stage)
-        VALUES (${f.name}, ${f.company}, ${f.role}, ${f.context}, ${f.email}, ${f.linkedin}, ${f.phone}, ${f.ask}, ${f.notes}, ${f.priority || "normal"},
+      if (f.kind && !KINDS[f.kind]) f.kind = "other";
+      const [p] = await sql`INSERT INTO nudge.people (name, company, role, context, email, linkedin, phone, ask, notes, priority, next_step, kind, summary, status, last_outreach, followups_sent, next_due, stage)
+        VALUES (${f.name}, ${f.company}, ${f.role}, ${f.context}, ${f.email}, ${f.linkedin}, ${f.phone}, ${f.ask}, ${f.notes}, ${f.priority || "normal"}, ${f.next_step}, ${f.kind}, ${f.summary},
                 ${out ? "waiting" : "to_contact"}, ${out}, 0, ${out ? addDays(out, RULES.first) : null}, ${out ? "followup" : null}) RETURNING id`;
       await logEvent(p.id, "added", out ? `Added. Reached out ${out}.` : "Added.");
       return p.id;
     }
     case "edit": {
       const f = Object.fromEntries(FIELDS.map((k) => [k, b[k] === undefined || b[k] === null ? person[k] : clean(b[k])]));
+      if (f.kind && !KINDS[f.kind]) f.kind = "other";
       await sql`UPDATE nudge.people SET name=${f.name}, company=${f.company}, role=${f.role}, context=${f.context}, email=${f.email}, linkedin=${f.linkedin},
-        phone=${f.phone}, ask=${f.ask}, notes=${f.notes}, priority=${f.priority || "normal"}, updated_at=now() WHERE id=${id}`;
+        phone=${f.phone}, ask=${f.ask}, notes=${f.notes}, priority=${f.priority || "normal"}, next_step=${f.next_step}, kind=${f.kind}, summary=${f.summary}, updated_at=now() WHERE id=${id}`;
       return id;
     }
     case "reached_out":
@@ -59,7 +61,7 @@ export async function applyAction(b) {
       return id;
     case "thanked":
     case "checked_in":
-      await sql`UPDATE nudge.people SET status='keep_warm', last_outreach=${d}, next_due=${addDays(d, RULES.checkin)}, stage='checkin', hold_reason=NULL, updated_at=now() WHERE id=${id}`;
+      await sql`UPDATE nudge.people SET status='keep_warm', last_outreach=${d}, next_due=${addDays(d, cadence(person.kind))}, stage='checkin', hold_reason=NULL, updated_at=now() WHERE id=${id}`;
       await logEvent(id, b.action, b.action === "thanked" ? "Sent a thank-you." : "Checked in.");
       return id;
     case "snooze": {
@@ -99,8 +101,20 @@ export async function applyAction(b) {
     case "note":
       if (b.text) {
         await logEvent(id, "note", String(b.text).slice(0, 2000));
-        if (b.saveToNotes) await sql`UPDATE nudge.people SET notes = CONCAT_WS(E'\n\n', NULLIF(notes, ''), ${String(b.text)}), updated_at=now() WHERE id=${id}`;
+        if (b.saveToNotes) await sql`UPDATE nudge.people SET notes = CONCAT_WS(E'\n\n', NULLIF(notes, ''), ${String(b.text)}::text), updated_at=now() WHERE id=${id}`;
       }
+      return id;
+    case "add_link": {
+      // A link to call notes (Google Doc, Granola, etc.) shown on the person's card.
+      const url = clean(b.url);
+      if (!url || !/^https?:\/\//.test(url)) throw new Error("Need a link starting with http");
+      const link = { label: clean(b.label) || "Notes", url, date: isDate(b.date) ? b.date : t };
+      await sql`UPDATE nudge.people SET links = COALESCE(links, '[]'::jsonb) || ${JSON.stringify([link])}::jsonb, updated_at=now() WHERE id=${id}`;
+      await logEvent(id, "link", `Added link: ${link.label}.`);
+      return id;
+    }
+    case "remove_link":
+      await sql`UPDATE nudge.people SET links = COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(links) x WHERE x->>'url' <> ${String(b.url || "")}), '[]'::jsonb), updated_at=now() WHERE id=${id}`;
       return id;
     case "archive":
       await sql`UPDATE nudge.people SET status='archived', next_due=NULL, updated_at=now() WHERE id=${id}`;
@@ -151,7 +165,7 @@ export async function applyJobAction(b) {
         notes=${b.notes === undefined ? job.notes : clean(b.notes)}, updated_at=now() WHERE id=${id}`;
       return id;
     case "job_note":
-      if (b.text) await sql`UPDATE career.applications SET notes = CONCAT_WS(E'\n', NULLIF(notes,''), ${t + ": " + String(b.text).slice(0, 1000)}), updated_at=now() WHERE id=${id}`;
+      if (b.text) await sql`UPDATE career.applications SET notes = CONCAT_WS(E'\n', NULLIF(notes,''), ${t + ": " + String(b.text).slice(0, 1000)}::text), updated_at=now() WHERE id=${id}`;
       return id;
     default: throw new Error("Unknown job action");
   }

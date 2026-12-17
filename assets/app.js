@@ -5,7 +5,7 @@ const CALENDAR = "https://calendly.com/experienceexchangemag/30min";
 const COLONNADE = "https://advancement.wlu.edu/portal/directory?tab=home";
 const liSearch = (p) => "https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent([p.name, p.company].filter(Boolean).join(" "));
 let S = { people: [], log: [], today: "", rules: {} };
-let tab = "today", filter = "all", query = "";
+let tab = new URLSearchParams(location.search).get("tab") || "today", filter = "all", query = "";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -87,14 +87,17 @@ function draft(p, kind) {
   return "";
 }
 
-const nextStep = (p) => { const m = (p.notes || "").match(/^Next step: (.*)$/m); return m ? `<div class="note">📝 ${esc(m[1])}</div>` : ""; };
+const stepOf = (p) => p.next_step || ((p.notes || "").match(/^Next step: (.*)$/m) || [])[1] || "";
+const nextStep = (p) => { const t = stepOf(p); return t && !/^reach out\.?$/i.test(t) ? `<div class="note">Next: ${esc(t)}</div>` : ""; };
+const KIND_LABEL = { mentor: "Mentor", lead: "Opportunity", recruiter: "Recruiter", business: "Business", peer: "Peer", other: "Other" };
+const linksHTML = (p) => (p.links || []).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}${l.date ? " · " + nice(l.date) : ""} ↗</a>`).join("");
 
 // ---------- views ----------
 function render() {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   document.body.classList.toggle("wide", tab === "overview" || tab === "jobs");
   S.jobs ||= []; S.projects ||= []; S.tasks ||= []; S.ideas ||= [];
-  $("#view").innerHTML = commandBar() + (tab === "today" ? viewToday() : tab === "jobs" ? viewJobs() : tab === "projects" ? viewProjects() : tab === "ideas" ? viewIdeas() : tab === "waiting" ? viewWaiting() : viewOverview());
+  $("#view").innerHTML = commandBar() + (tab === "today" ? viewToday() : tab === "review" ? viewReview() : tab === "jobs" ? viewJobs() : tab === "projects" ? viewProjects() : tab === "ideas" ? viewIdeas() : tab === "waiting" ? viewWaiting() : viewOverview());
 }
 
 function viewToday() {
@@ -102,10 +105,13 @@ function viewToday() {
   const soon = S.people.filter((p) => p.next_due && p.next_due > S.today && p.next_due <= addDays(S.today, 7) && ACTIVE.includes(p.status)).sort((a, b) => a.next_due.localeCompare(b.next_due));
   const dateLabel = new Date(S.today + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
   let h = notifBanner();
-  const nWork = dueJobs().length + dueTasks().filter((t) => t.due_date >= addDays(S.today, -3)).length;
-  h += `<h1 class="title">${due.length + nWork ? `${due.length + nWork} to do today` : "You're all caught up"}</h1><p class="sub">${dateLabel}</p>`;
-  if (due.length) h += `<h2>People</h2>`;
-  for (const p of due) {
+  const nWork = dueJobs().filter((j) => !j.next_action_date || j.next_action_date >= addDays(S.today, -7)).length + dueTasks().filter((t) => t.due_date >= addDays(S.today, -3)).length;
+  const nFresh = due.filter((p) => p.next_due >= addDays(S.today, -7)).length;
+  h += `<h1 class="title">${nFresh + nWork ? `${nFresh + nWork} to do today` : "You're all caught up"}</h1><p class="sub">${dateLabel}</p>`;
+  // Anything overdue by more than a week goes in a collapsed Catch up list so it can't bury today's people.
+  const stale = due.filter((p) => p.next_due < addDays(S.today, -7)), fresh = due.filter((p) => p.next_due >= addDays(S.today, -7));
+  if (fresh.length) h += `<h2>People</h2>`;
+  for (const p of fresh) {
     const d = dueInfo(p), msg = draft(p, d.kind);
     h += `<div class="card due-card ${d.kind === "close" ? "close" : ""}">
       <div class="who"><div><div class="name">${esc(p.name)}${p.priority === "high" ? " ★" : ""}</div><div class="meta">${esc([p.role, p.company].filter(Boolean).join(", "))}</div></div>
@@ -114,6 +120,7 @@ function viewToday() {
       ${msg ? `<details class="draft"><summary>See the draft message</summary><div class="msg" id="msg${p.id}">${esc(msg)}</div></details>` : ""}
       <div class="actions">${actionsFor(p, d.kind, !!msg)}</div></div>`;
   }
+  if (stale.length) h += `<details class="catchup"><summary>Catch up: ${stale.length} overdue by more than a week</summary>${stale.map((p) => rowHTML(p, "since " + nice(p.next_due))).join("")}<p class="sub">Open each one: do it, snooze it to a real date, or mark no reply.</p></details>`;
   h += todayWork();
   const wk = addDays(S.today, 7);
   const items = [
@@ -134,8 +141,8 @@ function actionsFor(p, kind, hasMsg) {
   if (kind === "followup") return copy + mail + b(`act({action:'followed_up',id:${id}},'Nice. Logged your follow-up.')`, "I sent it", "primary") + b(`act({action:'replied',id:${id}},'Great news!')`, "They replied") + snooze + open;
   if (kind === "close") return b(`act({action:'no_reply',id:${id}},'Closed. No more reminders.')`, "Stop reminding me", "primary") + b(`act({action:'replied',id:${id}},'Great news!')`, "They replied") + b(`act({action:'snooze',id:${id},days:14},'Okay, back in 2 weeks')`, "Try again in 2 weeks", "ghost") + open;
   if (kind === "schedule") return copy + mail + b(`act({action:'met',id:${id}},'Logged. Thank-you due tomorrow.')`, "We had the chat", "primary") + b(`act({action:'snooze',id:${id},days:3},'Snoozed 3 days')`, "Time is set, remind me later", "ghost") + open;
-  if (kind === "thanks") return copy + mail + b(`act({action:'thanked',id:${id}},'Thank-you logged. Check-in in 2 months.')`, "I sent it", "primary") + snooze + open;
-  if (kind === "checkin") return copy + mail + b(`act({action:'checked_in',id:${id}},'Logged. Next check-in in 2 months.')`, "I checked in", "primary") + b(`act({action:'snooze',id:${id},days:14},'Back in 2 weeks')`, "Later", "ghost") + open;
+  if (kind === "thanks") return copy + mail + b(`act({action:'thanked',id:${id}},'Thank-you logged. Check-in scheduled.')`, "I sent it", "primary") + snooze + open;
+  if (kind === "checkin") return copy + mail + b(`act({action:'checked_in',id:${id}},'Logged. Next check-in scheduled.')`, "I checked in", "primary") + b(`act({action:'snooze',id:${id},days:14},'Back in 2 weeks')`, "Later", "ghost") + open;
   if (kind === "hold") return b(`act({action:'hold_done',id:${id}},'Nice work! Follow-up is on today.')`, "It's done, follow up now", "primary") + b(`act({action:'snooze',id:${id},days:21},'Okay, I'll ask again in 3 weeks')`, "Not yet") + open;
   if (kind === "meeting") return b(`act({action:'met',id:${id}},'Logged. Thank-you due tomorrow.')`, "We talked", "primary") + b(`act({action:'snooze',id:${id},days:3},'Snoozed 3 days')`, "It moved", "ghost") + open;
   if (kind === "reach") return `<button class="btn small primary" onclick="openDraft(${id})">✉️ Draft email</button>` + (p.email ? "" : `<a class="btn small" href="${COLONNADE}" target="_blank">Find email ↗</a>`) + b(`act({action:'reached_out',id:${id}},'Logged. Follow-up in 3 days.')`, "I reached out") + snooze + open;
@@ -175,7 +182,8 @@ function taskRow(t, showProject) {
 }
 function todayWork() {
   let h = "";
-  const jd = dueJobs(), td = dueTasks();
+  const jdAll = dueJobs(), td = dueTasks(), wkAgo = addDays(S.today, -7);
+  const jd = jdAll.filter((j) => !j.next_action_date || j.next_action_date >= wkAgo), jOld = jdAll.filter((j) => j.next_action_date && j.next_action_date < wkAgo);
   if (jd.length) {
     h += `<h2>Applications</h2>`;
     for (const j of jd) {
@@ -189,6 +197,7 @@ function todayWork() {
         <button class="btn small ghost" onclick="openJob(${j.id})">Details</button></div></div>`;
     }
   }
+  if (jOld.length) h += `<details class="catchup"><summary>Catch up: ${jOld.length} application ${jOld.length === 1 ? "step" : "steps"} overdue by more than a week</summary>${jOld.map(jobRow).join("")}</details>`;
   const cutoff = addDays(S.today, -3);
   const recent = td.filter((t) => t.due_date >= cutoff), older = td.filter((t) => t.due_date < cutoff);
   if (recent.length) { h += `<h2>Project tasks</h2>`; h += recent.map((t) => taskRow(t, true)).join(""); }
@@ -327,14 +336,14 @@ async function runCommand(e) {
 // ---------- overview board ----------
 function viewOverview() {
   const q = query.toLowerCase();
-  const match = (p) => !q || [p.name, p.company, p.role, p.context, p.notes, p.hold_reason].join(" ").toLowerCase().includes(q);
+  const match = (p) => !q || [p.name, p.company, p.role, p.context, p.notes, p.hold_reason, p.next_step, p.summary].join(" ").toLowerCase().includes(q);
   const ppl = S.people.filter(match);
   const since = (p) => p.last_outreach ? days(p.last_outreach, S.today) : null;
   const cols = [
-    { key: "due", title: "Due today", list: ppl.filter(isDue), meta: (p) => dueInfo(p).pill },
-    { key: "them", title: "Waiting on them", list: ppl.filter((p) => p.status === "waiting" && p.stage !== "hold" && !isDue(p)), meta: (p) => `day ${since(p) ?? "?"} · ${p.followups_sent || 0}/2` },
+    { key: "due", title: "Due today", list: ppl.filter(isDue), meta: (p) => stepOf(p) || dueInfo(p).pill },
+    { key: "them", title: "Waiting on them", list: ppl.filter((p) => p.status === "waiting" && p.stage !== "hold" && !isDue(p)), meta: (p) => stepOf(p) || `day ${since(p) ?? "?"} · ${p.followups_sent || 0}/2` },
     { key: "you", title: "Waiting on you", list: ppl.filter((p) => p.stage === "hold" && !isDue(p)), meta: (p) => p.hold_reason || "" },
-    { key: "replied", title: "Replied / chat set", list: ppl.filter((p) => p.status === "replied" && !isDue(p)), meta: (p) => p.meeting_on ? "chat " + nice(p.meeting_on) : "replied" },
+    { key: "replied", title: "Replied / chat set", list: ppl.filter((p) => p.status === "replied" && !isDue(p)), meta: (p) => p.meeting_on ? "chat " + nice(p.meeting_on) : stepOf(p) || "replied" },
     { key: "reach", title: "To reach out", list: ppl.filter((p) => p.status === "to_contact" && p.stage !== "hold" && !isDue(p)), meta: (p) => p.next_due ? nice(p.next_due) : "" },
     { key: "warm", title: "Keep warm", list: ppl.filter((p) => p.status === "keep_warm" && p.stage !== "hold" && !isDue(p)), meta: (p) => p.next_due ? "next " + nice(p.next_due) : "" },
     { key: "noreply", title: "No reply", list: ppl.filter((p) => p.status === "no_reply"), meta: () => "" },
@@ -366,7 +375,7 @@ function rerenderList() {
 }
 function rowHTML(p, right, right2 = "") {
   return `<div class="row" onclick="openPerson(${p.id})"><div class="grow"><div class="name">${esc(p.name)}${p.priority === "high" ? " ★" : ""}</div>
-    <div class="meta">${esc([p.role, p.company].filter(Boolean).join(", ") || p.context || "")}</div></div>
+    <div class="meta">${esc([p.role, p.company].filter(Boolean).join(", ") || p.context || "")}</div>${stepOf(p) ? `<div class="meta step">Next: ${esc(stepOf(p))}</div>` : ""}</div>
     <div class="count">${esc(right)}${right2 ? `<br><span style="font-weight:500">${esc(right2)}</span>` : ""}</div></div>`;
 }
 
@@ -381,6 +390,9 @@ function openPerson(id) {
   const b = (a, label, cls = "") => `<button class="btn small ${cls}" onclick="${a};closeSheet()">${label}</button>`;
   openSheet(`
     <div class="who"><div><h3>${esc(p.name)}</h3><div class="meta">${esc([p.role, p.company].filter(Boolean).join(", "))}</div></div><span class="pill gray">${esc(STATUS[p.status] || p.status)}</span></div>
+    ${p.summary ? `<p class="summary">${esc(p.summary)}</p>` : ""}
+    ${stepOf(p) ? `<div class="note" style="margin:8px 0">Next: ${esc(stepOf(p))}${p.next_due ? ` <span class="when">· ${p.next_due <= S.today ? "due now" : nice(p.next_due)}</span>` : ""}</div>` : `<div class="note warn" style="margin:8px 0">No next step yet. Add one below so ${esc(first(p.name))} doesn't slip.</div>`}
+    ${(p.links || []).length ? `<div class="links notes-links"><span class="lbl">Notes</span>${linksHTML(p)}</div>` : ""}
     <div class="links" style="margin:10px 0 14px">${p.email ? `<a href="mailto:${esc(p.email)}">Email</a>` : `<a href="${COLONNADE}" target="_blank">Find email on Colonnade ↗</a>`}${!p.linkedin ? `<a href="${liSearch(p)}" target="_blank">Find on LinkedIn ↗</a>` : ""}${p.linkedin ? `<a href="${esc(p.linkedin)}" target="_blank">LinkedIn</a>` : ""}${p.phone ? `<a href="tel:${esc(p.phone)}">Call</a>` : ""}</div>
     <div class="actions" style="margin-bottom:16px">
       <button class="btn small primary" onclick="openDraft(${id})">✉️ Draft email</button>
@@ -391,6 +403,7 @@ function openPerson(id) {
     </div>
     <div class="field"><label>Remind me on</label><div style="display:flex;gap:8px"><input type="date" id="remindDate" value="${p.next_due || addDays(S.today, 14)}"><button class="btn small" onclick="act({action:'remind_on',id:${id},date:$('#remindDate').value},'Reminder set');closeSheet()">Set</button></div></div>
     ${formHTML(p)}
+    <div class="field"><label>Add a notes link (Google Doc, Granola…)</label><div style="display:flex;gap:8px"><input id="linkLabel" placeholder="Label, e.g. Call notes Dec 2" style="flex:1"><input id="linkUrl" type="url" placeholder="https://…" style="flex:2"><button class="btn small" onclick="addLink(${id})">Add</button></div></div>
     <div class="actions"><button class="btn primary" onclick="saveEdit(${id})">Save</button><button class="btn ghost" onclick="closeSheet()">Close</button>
       <button class="btn ghost danger" style="margin-left:auto" onclick="if(confirm('Remove ${esc(p.name.replace(/['"]/g, ""))} from Orbit?')){act({action:'archive',id:${id}},'Removed');closeSheet()}">Remove</button></div>
     ${log.length ? `<h2>History</h2><div class="timeline">${log.map((l) => `<div>${esc(l.text)}<span>${new Date(l.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span></div>`).join("")}</div>` : ""}
@@ -400,12 +413,38 @@ function formHTML(p = {}) {
   const f = (k, label, type = "text", ph = "") => `<div class="field"><label>${label}</label><input id="f_${k}" type="${type}" value="${esc(p[k] || "")}" placeholder="${ph}"></div>`;
   return `<div class="two">${f("name", "Name")}${f("company", "Company")}</div>
     <div class="two">${f("role", "Role")}${f("context", "How you know them", "text", "e.g. GHS alum, met at E-Summit")}</div>
-    ${f("ask", "What you're asking for", "text", "e.g. grab coffee over Thanksgiving")}
+    ${f("next_step", "Next step", "text", "e.g. Send thank-you mentioning her BRG advice")}
+    <div class="two">${f("ask", "What you're asking for", "text", "e.g. grab coffee over Thanksgiving")}<div class="field"><label>Type (sets check-in timing)</label><select id="f_kind"><option value="">Not set</option>${Object.entries(KIND_LABEL).map(([k, v]) => `<option value="${k}" ${p.kind === k ? "selected" : ""}>${v}${S.kinds?.[k] ? ` · every ${S.kinds[k]} days` : ""}</option>`).join("")}</select></div></div>
+    <div class="field"><label>Who they are (short summary)</label><textarea id="f_summary" rows="2">${esc(p.summary || "")}</textarea></div>
     <div class="two">${f("email", "Email", "email")}${f("linkedin", "LinkedIn URL", "url")}</div>
     <div class="two">${f("phone", "Phone", "tel")}<div class="field"><label>Priority</label><select id="f_priority"><option value="normal">Normal</option><option value="high" ${p.priority === "high" ? "selected" : ""}>High ★</option></select></div></div>
     <div class="field"><label>Notes</label><textarea id="f_notes">${esc(p.notes || "")}</textarea></div>`;
 }
-const FORM_KEYS = ["name", "company", "role", "context", "ask", "email", "linkedin", "phone", "priority", "notes"];
+const FORM_KEYS = ["name", "company", "role", "context", "next_step", "ask", "kind", "summary", "email", "linkedin", "phone", "priority", "notes"];
+function addLink(id) {
+  const url = $("#linkUrl").value.trim(); if (!/^https?:\/\//.test(url)) return toast("Paste a link starting with https://");
+  act({ action: "add_link", id, url, label: $("#linkLabel").value.trim() || "Notes" }, "Link added"); closeSheet();
+}
+
+// ---------- weekly review ----------
+function viewReview() {
+  const wk = addDays(S.today, 7), act_ = (p) => ACTIVE.includes(p.status);
+  const overdue = S.people.filter((p) => act_(p) && p.next_due && p.next_due < S.today).sort((a, b) => a.next_due.localeCompare(b.next_due));
+  const week = S.people.filter((p) => act_(p) && p.next_due && p.next_due >= S.today && p.next_due <= wk).sort((a, b) => a.next_due.localeCompare(b.next_due));
+  const noStep = S.people.filter((p) => ["waiting", "replied", "to_contact"].includes(p.status) && !stepOf(p));
+  const noDate = S.people.filter((p) => ["waiting", "replied", "to_contact"].includes(p.status) && !p.next_due);
+  const quiet = S.people.filter((p) => p.status === "no_reply").length;
+  const sec = (title, sub, list, right) => list.length ? `<h2>${title} <span class="sub">${list.length}</span></h2>${sub ? `<p class="sub">${sub}</p>` : ""}${list.map((p) => rowHTML(p, right(p))).join("")}` : "";
+  let h = `<h1 class="title">Weekly review</h1><p class="sub">15 minutes, ideally Sunday. Give everyone active a next step and a date, then close the tab.</p>
+    <div class="actions" style="margin:6px 0 4px"><a class="btn small" href="/api/export" download>Download as spreadsheet (CSV)</a></div>`;
+  h += sec("Overdue", "Do these first, or snooze them honestly.", overdue, (p) => nice(p.next_due));
+  h += sec("This week", "", week, (p) => p.next_due === S.today ? "today" : nice(p.next_due));
+  h += sec("No next step", "Active conversations with nothing written down. Open each and add one.", noStep, (p) => STATUS[p.status] || p.status);
+  h += sec("No date", "Active but no reminder set.", noDate, (p) => STATUS[p.status] || p.status);
+  if (!overdue.length && !week.length && !noStep.length && !noDate.length) h += `<div class="empty"><b>All set.</b>Everyone active has a next step and a date.</div>`;
+  h += `<p class="sub" style="margin-top:18px">${quiet} people are marked no reply. Every Sunday, Orbit brings back 2 people who've been quiet ${S.rules?.dormantAfter || 120}+ days for a fresh check-in.</p>`;
+  return h;
+}
 const readForm = () => Object.fromEntries(FORM_KEYS.map((k) => [k, $("#f_" + k).value]));
 function saveEdit(id) { act({ action: "edit", id, ...readForm() }, "Saved"); closeSheet(); }
 
@@ -495,4 +534,4 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => { ta
 $("#addBtn").onclick = () => (tab === "jobs" ? openAddJob() : tab === "projects" ? openAddProject() : openAdd());
 if ("serviceWorker" in navigator && !DEMO) navigator.serviceWorker.register("/sw.js");
 load();
-if (location.hash.length > 1) { tab = ({ "#ov": "overview", "#jobs": "jobs", "#projects": "projects", "#ideas": "ideas" })[location.hash] || tab; setTimeout(render, 50); }
+if (location.hash.length > 1) { tab = ({ "#ov": "overview", "#jobs": "jobs", "#projects": "projects", "#ideas": "ideas", "#review": "review" })[location.hash] || tab; setTimeout(render, 50); }

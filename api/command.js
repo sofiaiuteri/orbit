@@ -1,12 +1,12 @@
 // Type what happened in plain English ("Ted: follow up after I finish my AI certification")
 // and Claude turns it into tracker actions, which are then applied.
 import Anthropic from "@anthropic-ai/sdk";
-import { sql, isAuthed, unauthorized, readBody, today, RULES, logEvent } from "./_lib.js";
+import { sql, isAuthed, unauthorized, readBody, today, RULES, KINDS, logEvent } from "./_lib.js";
 import { applyAny, FIELDS, JOB_STATUSES } from "./_actions.js";
 import { loadState } from "./data.js";
 
 const client = new Anthropic();
-const ACTIONS = ["add", "edit", "reached_out", "followed_up", "replied", "meeting_set", "met", "thanked", "checked_in", "snooze", "remind_on", "hold", "hold_done", "no_reply", "note", "archive",
+const ACTIONS = ["add", "edit", "reached_out", "followed_up", "replied", "meeting_set", "met", "thanked", "checked_in", "snooze", "remind_on", "hold", "hold_done", "no_reply", "note", "add_link", "archive",
   "job_add", "job_status", "job_next", "job_note", "task_add", "task_done", "task_move", "project_add"];
 const str = { type: ["string", "null"] };
 
@@ -65,7 +65,12 @@ Actions (person_id is the id from the people list; date is YYYY-MM-DD):
 - hold_done: the thing she was waiting on is finished, so the follow-up is due now.
 - no_reply: stop reminding her about someone.
 - note: save a fact about the person (text). Use this alongside other actions for useful details (what they said, how they met, intros offered).
+- add_link: attach a link to the person, e.g. Google Doc call notes or a Granola note (text = the URL, title = short label like "Call notes Dec 2", date = date of the conversation if known).
 - archive: remove someone (only if she clearly asks).
+
+Every person should have a clear next step. Whenever her note says or implies what she will do next (or what she's waiting for), use edit with fields.next_step = a short action starting with a verb, max 12 words (e.g. "Send thank-you mentioning BRG advice", "Wait for reply, then ask for a Jan call"), and pair it with remind_on/meeting_set for the date.
+fields.kind = type of relationship, one of: ${Object.keys(KINDS).join(", ")} (mentor = advisor she keeps in touch with; lead = person tied to a live job/opportunity; recruiter; business = client/partner; peer = friend/classmate). Set it when adding someone or when it's clear. Check-ins after a thank-you repeat every: ${Object.entries(KINDS).map(([k, v]) => k + " " + v + " days").join(", ")}.
+fields.summary = 1-2 sentence who-they-are + what matters, only when she gives new background.
 
 Jobs (job_id from the jobs list):
 - job_status: set status (status one of: ${JOB_STATUSES.join(", ")}; date = when, e.g. the day she applied). "Applied to X" = job_status Applied.
@@ -92,14 +97,14 @@ export async function POST(req) {
   const note = String(text).trim().slice(0, 2000);
   if (!note) return Response.json({ error: "Type something first." }, { status: 400 });
 
-  const people = await sql`SELECT id, name, company, role, status, stage, hold_reason, followups_sent, next_due::text AS next_due, last_outreach::text AS last_outreach
+  const people = await sql`SELECT id, name, company, role, status, stage, hold_reason, followups_sent, next_due::text AS next_due, last_outreach::text AS last_outreach, next_step, kind
     FROM nudge.people WHERE status <> 'archived' ORDER BY name`;
   const jobs = await sql`SELECT id, firm, role, status FROM career.applications WHERE status NOT IN ('Closed','Withdrawn','Rejected') ORDER BY firm`;
   const projects = await sql`SELECT id, name FROM career.projects WHERE status <> 'Done' ORDER BY sort, id`;
   const tasks = await sql`SELECT id, project_id, title, due_date::text AS due FROM career.tasks WHERE done = false ORDER BY project_id, id`;
   const jobList = jobs.map((j) => `${j.id} | ${j.firm} | ${j.role || ""} | ${j.status}`).join("\n");
   const projList = projects.map((p) => `Project ${p.id}: ${p.name}\n` + tasks.filter((t) => t.project_id === p.id).map((t) => `  task ${t.id}: ${t.title}${t.due ? " (due " + t.due + ")" : ""}`).join("\n")).join("\n");
-  const list = people.map((p) => [p.id, p.name, p.company || "", p.role || "", p.status, p.stage || "", p.hold_reason || "", `due ${p.next_due || "-"}`, `last ${p.last_outreach || "-"}`, `followups ${p.followups_sent}`].join(" | ")).join("\n");
+  const list = people.map((p) => [p.id, p.name, p.company || "", p.role || "", p.status, p.stage || "", p.hold_reason || "", `due ${p.next_due || "-"}`, `last ${p.last_outreach || "-"}`, `followups ${p.followups_sent}`, p.kind || "", p.next_step ? "next: " + p.next_step : ""].join(" | ")).join("\n");
   const t = today();
   const weekday = new Date(t + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 
@@ -108,7 +113,7 @@ export async function POST(req) {
     max_tokens: 4000,
     system: SYSTEM,
     output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
-    messages: [{ role: "user", content: `Today is ${weekday}, ${t}.\n\nPeople (id | name | company | role | status | stage | on hold for | next due | last outreach | follow-ups sent):\n${list}\n\nJobs (id | company | role | status):\n${jobList}\n\nProjects and open tasks:\n${projList}\n\nSofia's note:\n${note}` }],
+    messages: [{ role: "user", content: `Today is ${weekday}, ${t}.\n\nPeople (id | name | company | role | status | stage | on hold for | next due | last outreach | follow-ups sent | kind | next step):\n${list}\n\nJobs (id | company | role | status):\n${jobList}\n\nProjects and open tasks:\n${projList}\n\nSofia's note:\n${note}` }],
   };
 
   let msg;
@@ -137,7 +142,7 @@ export async function POST(req) {
     }
     if (a.action !== "add" && !ids.has(a.person_id)) { errors.push(`Skipped ${a.action}: unknown person`); continue; }
     const f = a.fields || {};
-    const body = { action: a.action, id: a.person_id, date: a.date, days: a.days, reason: a.reason, text: a.text, saveToNotes: true };
+    const body = { action: a.action, id: a.person_id, date: a.date, days: a.days, reason: a.reason, text: a.text, saveToNotes: true, url: a.text, label: a.title };
     for (const k of FIELDS) if (f[k] !== null && f[k] !== undefined) body[k] = f[k];
     if (a.action === "add") body.reachedOut = !!f.reachedOut;
     try {

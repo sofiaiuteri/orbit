@@ -7,7 +7,11 @@ const TZ = "America/New_York";
 
 // Follow-up rhythm (days). First nudge 3 days after reaching out (window is day 3 to 4),
 // second nudge a week after that, then stop after 2 follow-ups.
-export const RULES = { first: 3, second: 7, closeAfter: 7, maxFollowups: 2, thanks: 1, checkin: 60 };
+export const RULES = { first: 3, second: 7, closeAfter: 7, maxFollowups: 2, thanks: 1, checkin: 60, dormantAfter: 120 };
+
+// How often to check in after a thank-you or check-in, by type of relationship (days).
+export const KINDS = { mentor: 45, lead: 14, recruiter: 21, business: 14, peer: 60, other: 90 };
+export const cadence = (kind) => KINDS[kind] || RULES.checkin;
 
 export function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
