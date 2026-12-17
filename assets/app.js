@@ -12,6 +12,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const first = (n) => String(n || "").trim().split(/\s+/)[0];
 const days = (a, b) => Math.round((new Date(b + "T12:00:00Z") - new Date(a + "T12:00:00Z")) / 86400000);
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const AVC = ["#1f5fd6", "#0e7490", "#4f46e5", "#0369a1", "#2563eb", "#0f766e", "#6d28d9", "#1d4ed8"];
+const avatar = (n, sm) => { const w = String(n || "?").replace(/[^A-Za-z ]/g, "").trim().split(/\s+/); const ini = ((w[0] || "?")[0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
+  let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `<span class="av${sm ? " sm" : ""}" style="background:${AVC[h % AVC.length]}">${ini}</span>`; };
 const nice = (iso) => iso ? new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "";
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 1800); }
 
@@ -97,9 +100,22 @@ function render() {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   document.body.classList.toggle("wide", tab === "overview" || tab === "jobs");
   S.jobs ||= []; S.projects ||= []; S.tasks ||= []; S.ideas ||= [];
-  $("#view").innerHTML = commandBar() + (tab === "today" ? viewToday() : tab === "review" ? viewReview() : tab === "jobs" ? viewJobs() : tab === "projects" ? viewProjects() : tab === "ideas" ? viewIdeas() : tab === "waiting" ? viewWaiting() : viewOverview());
+  $("#view").innerHTML = (tab === "today" ? heroHTML() : "") + commandBar() + (tab === "today" ? viewToday() : tab === "review" ? viewReview() : tab === "jobs" ? viewJobs() : tab === "projects" ? viewProjects() : tab === "ideas" ? viewIdeas() : tab === "waiting" ? viewWaiting() : viewOverview());
 }
 
+function heroHTML() {
+  const due = S.people.filter(isDue), soon = S.people.filter((p) => p.next_due && p.next_due > S.today && p.next_due <= addDays(S.today, 7) && ACTIVE.includes(p.status));
+  const dateLabel = new Date(S.today + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const nFresh = due.filter((p) => p.next_due >= addDays(S.today, -7)).length;
+  const nWork = dueJobs().filter((j) => !j.next_action_date || j.next_action_date >= addDays(S.today, -7)).length + dueTasks().filter((t) => t.due_date >= addDays(S.today, -3)).length;
+  let h = "";
+  const hr = Number(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/New_York" }));
+  const hi = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+  const nWeek = soon.length, nCatch = due.length - nFresh;
+  h += `<div class="hero"><p class="hi">${hi}, Sofia</p><h1>${nFresh + nWork ? `${nFresh + nWork} to do today` : "You're all caught up"}</h1><p class="date">${dateLabel}</p>
+    <div class="stats"><span class="stat" onclick="tab='review';render()"><b>${nWeek}</b>coming up this week</span>${nCatch ? `<span class="stat" onclick="document.querySelector('.catchup')?.setAttribute('open','');document.querySelector('.catchup')?.scrollIntoView({behavior:'smooth'})"><b>${nCatch}</b>to catch up on</span>` : ""}<span class="stat" onclick="tab='overview';render()"><b>${S.people.length}</b>people</span></div></div>`;
+  return h;
+}
 function viewToday() {
   const due = S.people.filter(isDue).sort((a, b) => (b.priority === "high") - (a.priority === "high") || a.next_due.localeCompare(b.next_due));
   const soon = S.people.filter((p) => p.next_due && p.next_due > S.today && p.next_due <= addDays(S.today, 7) && ACTIVE.includes(p.status)).sort((a, b) => a.next_due.localeCompare(b.next_due));
@@ -107,14 +123,14 @@ function viewToday() {
   let h = notifBanner();
   const nWork = dueJobs().filter((j) => !j.next_action_date || j.next_action_date >= addDays(S.today, -7)).length + dueTasks().filter((t) => t.due_date >= addDays(S.today, -3)).length;
   const nFresh = due.filter((p) => p.next_due >= addDays(S.today, -7)).length;
-  h += `<h1 class="title">${nFresh + nWork ? `${nFresh + nWork} to do today` : "You're all caught up"}</h1><p class="sub">${dateLabel}</p>`;
+
   // Anything overdue by more than a week goes in a collapsed Catch up list so it can't bury today's people.
   const stale = due.filter((p) => p.next_due < addDays(S.today, -7)), fresh = due.filter((p) => p.next_due >= addDays(S.today, -7));
   if (fresh.length) h += `<h2>People</h2>`;
   for (const p of fresh) {
     const d = dueInfo(p), msg = draft(p, d.kind);
     h += `<div class="card due-card ${d.kind === "close" ? "close" : ""}">
-      <div class="who"><div><div class="name">${esc(p.name)}${p.priority === "high" ? " ★" : ""}</div><div class="meta">${esc([p.role, p.company].filter(Boolean).join(", "))}</div></div>
+      <div class="who"><div>${avatar(p.name)}<div><div class="name">${esc(p.name)}${p.priority === "high" ? " ★" : ""}</div><div class="meta">${esc([p.role, p.company].filter(Boolean).join(", "))}</div></div></div>
       <span class="pill ${d.kind === "close" ? "warn" : ""}">${esc(d.pill)}</span></div>
       <div class="why">${esc(d.why)}</div>${nextStep(p)}
       ${msg ? `<details class="draft"><summary>See the draft message</summary><div class="msg" id="msg${p.id}">${esc(msg)}</div></details>` : ""}
@@ -311,7 +327,7 @@ async function runScout(btn) {
 let lastResult = null;
 function commandBar() {
   return `<form class="cmd" onsubmit="runCommand(event)">
-    <textarea id="cmdText" rows="1" placeholder="Tell Orbit what happened… (people, jobs or projects)" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();runCommand(event)}"></textarea>
+    <textarea id="cmdText" rows="1" placeholder="Tell Orbit what happened…" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();runCommand(event)}"></textarea>
     <button class="btn primary" id="cmdBtn">Do it</button></form>
     ${!lastResult ? `<div class="hint">Try: “Ivan replied, coffee Wednesday” · “Applied to Microsoft FRP” · “Add a task to Edition 2: email Walkabout by Friday”</div>` : ""}
     ${lastResult ? `<div class="result ${lastResult.ok ? "" : "warn"}"><span>${esc(lastResult.text)}</span><button class="x" onclick="lastResult=null;render()">×</button></div>` : ""}`;
@@ -374,8 +390,8 @@ function rerenderList() {
   $("#plist").innerHTML = listHTML(list);
 }
 function rowHTML(p, right, right2 = "") {
-  return `<div class="row" onclick="openPerson(${p.id})"><div class="grow"><div class="name">${esc(p.name)}${p.priority === "high" ? " ★" : ""}</div>
-    <div class="meta">${esc([p.role, p.company].filter(Boolean).join(", ") || p.context || "")}</div>${stepOf(p) ? `<div class="meta step">Next: ${esc(stepOf(p))}</div>` : ""}</div>
+  return `<div class="row" onclick="openPerson(${p.id})">${avatar(p.name, true)}<div class="grow"><div class="name">${esc(p.name)}${p.priority === "high" ? " ★" : ""}</div>
+    <div class="meta">${esc([p.role, p.company].filter(Boolean).join(", ") || p.context || "")}</div>${stepOf(p) ? `<div class="meta step">${esc(stepOf(p))}</div>` : ""}</div>
     <div class="count">${esc(right)}${right2 ? `<br><span style="font-weight:500">${esc(right2)}</span>` : ""}</div></div>`;
 }
 
@@ -389,7 +405,7 @@ function openPerson(id) {
   const log = S.log.filter((l) => l.person_id === id);
   const b = (a, label, cls = "") => `<button class="btn small ${cls}" onclick="${a};closeSheet()">${label}</button>`;
   openSheet(`
-    <div class="who"><div><h3>${esc(p.name)}</h3><div class="meta">${esc([p.role, p.company].filter(Boolean).join(", "))}</div></div><span class="pill gray">${esc(STATUS[p.status] || p.status)}</span></div>
+    <div class="who"><div>${avatar(p.name)}<div><h3>${esc(p.name)}</h3><div class="meta">${esc([p.role, p.company].filter(Boolean).join(", "))}</div></div></div><span class="pill gray">${esc(STATUS[p.status] || p.status)}</span></div>
     ${p.summary ? `<p class="summary">${esc(p.summary)}</p>` : ""}
     ${stepOf(p) ? `<div class="note" style="margin:8px 0">Next: ${esc(stepOf(p))}${p.next_due ? ` <span class="when">· ${p.next_due <= S.today ? "due now" : nice(p.next_due)}</span>` : ""}</div>` : `<div class="note warn" style="margin:8px 0">No next step yet. Add one below so ${esc(first(p.name))} doesn't slip.</div>`}
     ${(p.links || []).length ? `<div class="links notes-links"><span class="lbl">Notes</span>${linksHTML(p)}</div>` : ""}
