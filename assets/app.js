@@ -247,7 +247,7 @@ function openJob(id) {
   openSheet(`<div class="who"><div><h3>${esc(j.firm)}</h3><div class="meta">${esc(j.role || "")}${j.category ? " · " + esc(j.category) : ""}</div></div><span class="pill gray">${esc(j.status)}</span></div>
     <div class="actions" style="margin:12px 0">${j.link ? `<a class="btn small primary" href="${esc(j.link)}" target="_blank">Open posting ↗</a>` : ""}</div>
     <div class="field"><label>Status</label><div class="actions">${["Idea", "Not started", "Applied", "Interviewing", "Offer", "Rejected", "Closed"].map(sb).join("")}</div></div>
-    <div class="field"><label>Next step</label><div style="display:flex;gap:8px"><input id="j_na" value="${esc(j.next_action || "")}" placeholder="e.g. Ask Lucy for a referral"><input id="j_nad" type="date" value="${j.next_action_date || ""}" style="max-width:160px"></div></div>
+    <div class="field"><label>Next step</label><div style="display:flex;gap:8px"><input id="j_na" value="${esc(j.next_action || "")}" placeholder="e.g. Ask Alex for a referral"><input id="j_nad" type="date" value="${j.next_action_date || ""}" style="max-width:160px"></div></div>
     <div class="two"><div class="field"><label>Deadline</label><input id="j_dl" type="date" value="${j.deadline_date || ""}"></div><div class="field"><label>Posting link</label><input id="j_link" value="${esc(j.link || "")}"></div></div>
     <div class="field"><label>Notes</label><textarea id="j_notes">${esc(j.notes || "")}</textarea></div>
     <div class="actions"><button class="btn primary" onclick="saveJob(${id})">Save</button><button class="btn ghost" onclick="closeSheet()">Close</button></div>`);

@@ -19,15 +19,15 @@ const SCHEMA = {
   properties: { subject: { type: "string" }, body: { type: "string" } },
 };
 
-const EXAMPLE = `Hi Lucy,
+const EXAMPLE = `Hi [First name],
 
 I hope you're doing well!
 
-I'm Sofia Iuteri, a senior at Washington and Lee University, majoring in Economics and Environmental Studies with a minor in Entrepreneurship. I came across your background at Palantir on LinkedIn and was particularly interested in your work in operations.
+I'm Sofia Iuteri, a senior at Washington and Lee University, majoring in Economics and Environmental Studies with a minor in Entrepreneurship. I came across your background at [Company] on LinkedIn and was particularly interested in your work in [their field].
 
-I've spent much of college building my own ventures, including SponsorFlow, an AI-powered sponsorship tool, and have previously interned in FP&A at Synchrony and venture capital at Hoxton Ventures in London. Recently, I've become increasingly interested in the intersection of AI, business strategy, and operations, which has drawn me toward opportunities at Palantir.
+I've spent much of college building my own ventures, including SponsorFlow, an AI-powered sponsorship tool, and have previously interned in FP&A at Synchrony and venture capital at Hoxton Ventures in London. Recently, I've become increasingly interested in the intersection of AI, business strategy, and operations, which has drawn me toward opportunities at [Company].
 
-Given your experience, I'd appreciate the opportunity to hear about your path to Palantir, the types of projects you've worked on, and your perspective on the team and culture. I'm particularly interested in how Palantir combines technical innovation with solving real-world business problems.
+Given your experience, I'd appreciate the opportunity to hear about your path to [Company], the types of projects you've worked on, and your perspective on the team and culture. I'm particularly interested in how [Company] combines technical innovation with solving real-world business problems.
 
 Would you have 15–20 minutes to chat sometime in the next couple of weeks? I'd be happy to work around your schedule.
 
@@ -50,9 +50,9 @@ Write a first outreach email that follows Sofia's own template below exactly in 
 6. The resume + LinkedIn line exactly as in the template, keeping the [LinkedIn](url) link format.
 7. "Thank you, and I look forward to hopefully connecting soon." then the exact sign-off.
 
-Rules: don't invent facts about the recipient; no em dashes; adapt the content, not the structure. Subject: under 8 words, specific (e.g. "W&L senior interested in Palantir").
+Rules: don't invent facts about the recipient; no em dashes; adapt the content, not the structure. Subject: under 8 words, specific (e.g. "W&L senior interested in [Company]").
 
-Sofia's template (an email she wrote to someone at Palantir):
+Sofia's template (replace every [bracketed] placeholder with the real detail; never leave brackets in the email, except the [LinkedIn](url) link):
 ${EXAMPLE}`;
 
 const escHtml = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
